@@ -7,9 +7,6 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <title>قلم يقين</title>
 <style>
 :root{
@@ -124,7 +121,7 @@ input[type=range]{width:90px;accent-color:var(--acc)}
 #splash{position:fixed;inset:0;z-index:50;background:radial-gradient(circle at 50% 42%,#1b2e4a,#0a1424);color:#f3ead3;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;transition:opacity .6s ease}
 #splash.out{opacity:0;pointer-events:none}
 .verse-wrap{display:flex;align-items:center;justify-content:center;gap:12px;direction:ltr;animation:fi 1.3s cubic-bezier(.2,.8,.2,1) both}
-.verse-txt{font-family:'Amiri',serif;font-size:clamp(22px, 4.8vw, 32px);font-weight:400;line-height:1.8;color:#d9b45a}
+.verse-txt{font-family:'Geeza Pro','SF Arabic',-apple-system,serif;font-size:clamp(22px, 4.8vw, 32px);font-weight:400;line-height:1.8;color:#d9b45a}
 @keyframes fi{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 /* Workspace & Split View */
@@ -500,6 +497,9 @@ if(!DARK_THEMES.includes(theme))penColor='#111111';
 
 // IndexedDB with Folders + Notes Stores
 const DB=new Promise(ok=>{
+  let done=false;
+  const fin=v=>{if(!done){done=true;ok(v)}};
+  setTimeout(()=>fin(null),300);
   try{
     const r=indexedDB.open('qy_v3',1);
     r.onupgradeneeded=()=>{
@@ -507,8 +507,8 @@ const DB=new Promise(ok=>{
       if(!d.objectStoreNames.contains('n'))d.createObjectStore('n',{keyPath:'id'});
       if(!d.objectStoreNames.contains('f'))d.createObjectStore('f',{keyPath:'id'});
     };
-    r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null);
-  }catch(e){ok(null)}
+    r.onsuccess=()=>fin(r.result);r.onerror=()=>fin(null);r.onblocked=()=>fin(null);
+  }catch(e){fin(null)}
 });
 async function tx(st,m,fn){
   const d=await DB;if(!d)return null;
@@ -516,13 +516,23 @@ async function tx(st,m,fn){
     try{const t=d.transaction(st,m),q=fn(t.objectStore(st));t.oncomplete=()=>ok(q.result);t.onerror=()=>ok(null)}catch(e){ok(null)}
   })
 }
-const dbPut=n=>{mem[n.id]=n;return tx('n','readwrite',s=>s.put(n))};
-const dbDel=id=>{delete mem[id];return tx('n','readwrite',s=>s.delete(id))};
-const dbAll=async()=>{const r=await tx('n','readonly',s=>s.getAll());return r||Object.values(mem)};
+function syncLS(){
+  try{
+    localStorage.setItem('qy_mem_n',JSON.stringify(mem));
+    localStorage.setItem('qy_mem_f',JSON.stringify(memF));
+  }catch(e){}
+}
+try{
+  Object.assign(mem,JSON.parse(localStorage.getItem('qy_mem_n')||'{}'));
+  Object.assign(memF,JSON.parse(localStorage.getItem('qy_mem_f')||'{}'));
+}catch(e){}
+const dbPut=n=>{mem[n.id]=n;syncLS();return tx('n','readwrite',s=>s.put(n))};
+const dbDel=id=>{delete mem[id];syncLS();return tx('n','readwrite',s=>s.delete(id))};
+const dbAll=async()=>{const r=await tx('n','readonly',s=>s.getAll());if(r&&r.length){r.forEach(x=>mem[x.id]=x);return r}return Object.values(mem)};
 
-const fPut=f=>{memF[f.id]=f;return tx('f','readwrite',s=>s.put(f))};
-const fDel=id=>{delete memF[id];return tx('f','readwrite',s=>s.delete(id))};
-const fAll=async()=>{const r=await tx('f','readonly',s=>s.getAll());return r||Object.values(memF)};
+const fPut=f=>{memF[f.id]=f;syncLS();return tx('f','readwrite',s=>s.put(f))};
+const fDel=id=>{delete memF[id];syncLS();return tx('f','readwrite',s=>s.delete(id))};
+const fAll=async()=>{const r=await tx('f','readonly',s=>s.getAll());if(r&&r.length){r.forEach(x=>memF[x.id]=x);return r}return Object.values(memF)};
 
 function savePane(p){
   clearTimeout(p._st);
@@ -1562,10 +1572,11 @@ $('splash').innerHTML=`<div class="verse-wrap">${BR}<div dir="rtl" class="verse-
 const selbar=document.createElement('div');selbar.id='selbar';selbar.className='glass';document.body.append(selbar);
 [['trash',selDel],['copy',selDup],['palette',selCol],['x',clearSel]].forEach(([n,f])=>{const b=document.createElement('button');b.innerHTML=icon(n,16);b.onclick=e=>{e.stopPropagation();f();drawPane(P())};selbar.append(b)});
 
-showHome();
-const spl=$('splash'),hideSpl=()=>{spl.classList.add('out');setTimeout(()=>spl.remove(),600)};spl.onclick=hideSpl;setTimeout(hideSpl,2400);
+try{showHome()}catch(err){console.error(err)}
+const spl=$('splash'),hideSpl=()=>{if(!spl)return;spl.classList.add('out');setTimeout(()=>{if(spl&&spl.parentNode)spl.remove()},500)};
+if(spl){spl.onclick=hideSpl;setTimeout(hideSpl,1800)}
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 </script></body></html>
